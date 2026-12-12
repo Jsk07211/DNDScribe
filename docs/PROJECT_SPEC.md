@@ -1,9 +1,22 @@
 # PROJECT_SPEC.md — D&D Campaign Scrapbook ("The Library")
 
-**Status:** Draft v0.2
+**Status:** Draft v0.4
 **Last updated:** 2026-12-12
-**Owners:** Jaz (Backend + Discord bot), Savannah (Frontend)
+**Owners:** Jaz (Backend, scheduling, Discord bot), Savannah (Frontend)
 **See also:** `IMPLEMENTATION_DETAILS.md` for schemas, API payloads, and the recording pipeline.
+
+### Changes in v0.4
+- The backend is **Supabase**: Postgres with row-level security, Discord login, Storage, Realtime, Edge Functions, Cron, and Queues. There's no separate API server.
+- The worker and bot run on **Jaz's always-on home PC** (no GPU). Transcription goes to a hosted Whisper API (Groq or Cloudflare Workers AI, a few cents per session).
+- All file access goes through one small storage interface with signed URLs, so files can move from Supabase Storage to S3 later by changing configuration.
+- The Discord bot **ends the session on its own** when everyone has left the voice channel, and processing starts without an upload step.
+
+### Changes in v0.3
+- Scheduling moves out of Discord and into **polls in the app**. Players can opt in to texts through Linq: native iMessage polls, confirmations, reminders, and recap alerts. Phone numbers are optional and private.
+- Groups can also get poll and reminder posts in a Discord channel through a channel webhook.
+- The Discord bot is now only for voice recording (M3.5). Character names and recording consent are set in the app.
+- No Redis or BullMQ. Background jobs start at M2 and use a Postgres-backed queue.
+- Savannah chooses the frontend stack. *(v0.4: the contract is now the Supabase schema and its generated types, not an OpenAPI spec.)*
 
 ### Changes in v0.2
 - Recording uses **one audio track per speaker**, so every transcript line is labelled with the right person.
@@ -11,7 +24,7 @@
 - Transcription goes through an external transcription service.
 - Session notes: each person writes in a **private draft**, then **appends** it to the session page. No real-time co-editing for MVP.
 - Page editor is MVP-level (basic rich text).
-- Added a decisions log (section 16).
+- Added a decisions log (now `DECISIONS_LOG.md`).
 
 ---
 
@@ -19,16 +32,16 @@
 
 A scrapbooking app for tabletop RPG groups. Each campaign is a **Book**. Each session or moment in the campaign is a **Page**. Every user has a personal **Library**, a shelf of every Book they've been part of, so they can look back on the adventures they've had.
 
-A companion **Discord bot** lives in the group's server and:
+DNDScribe also works where the group already talks:
 
-1. Reads the scheduling channel and posts summaries of when people can play.
-2. Joins voice chat (with consent), records the session, and produces a "Here's what the AI thought of your session" recap. The DM can attach their own notes to it.
+1. **Texts (iMessage/SMS, via Linq):** players who opt in get each scheduling poll as an iMessage poll they can vote on in Messages, plus reminders and recap alerts.
+2. **Discord:** the group records voice sessions (with consent), and DNDScribe produces a "Here's what the AI thought of your session" recap. The DM can attach their own notes to it.
 
 Recaps go straight into the campaign's Book as draft Pages that the group can edit.
 
 ### Why this exists
 
-Two things kill campaigns: **scheduling** and **momentum**. The bot handles the scheduling grind. The Library and (later) the public Quest Board make campaigns visible, so the group stays invested and other people can follow along, react, and get inspired.
+Two things kill campaigns: **scheduling** and **momentum**. Scheduling polls and reminders handle the scheduling grind. The Library and (later) the public Quest Board make campaigns visible, so the group stays invested and other people can follow along, react, and get inspired.
 
 ---
 
@@ -37,7 +50,8 @@ Two things kill campaigns: **scheduling** and **momentum**. The bot handles the 
 ### Goals (MVP)
 - A personal Library showing every campaign a user has been in (active, finished, or abandoned).
 - A Book per campaign, made of editable Pages using a note-taking style editor.
-- A Discord bot that summarizes scheduling chatter and records voice sessions for AI recaps.
+- Scheduling polls in the app, with optional texts (iMessage/SMS) for voting and reminders.
+- Recording Discord voice sessions for AI recaps.
 - AI session summaries that drop into the Book as draft Pages, with optional DM notes.
 - Discord-based login so identities line up between the app and the server.
 
@@ -64,12 +78,14 @@ Two things kill campaigns: **scheduling** and **momentum**. The bot handles the 
 
 A Book can have more than one DM (co-DMs). One user can be a DM in one Book and a Player in another.
 
+**A Book always has at least one DM.** The last DM can't leave, step down, or delete their account until they make someone else DM, or choose to **delete the campaign** instead. Deleting a campaign removes it from every member's Library.
+
 ---
 
 ## 4. Core concepts
 
 - **Library:** a user's shelf. A filtered view of every Book they're a member of, grouped by status (Active / Completed / On Hiatus / Abandoned).
-- **Book:** one campaign. Has a title, cover image, system (5e, PF2e, etc.), members, a linked Discord server and channel, and an ordered list of Pages.
+- **Book:** one campaign. Has a title, cover image, system (5e, PF2e, etc.), members, an optional Discord channel (for posts and recording), and an ordered list of Pages.
 - **Page:** one rich-text document inside a Book. Types:
   - `session`: tied to a play session; can hold an AI recap, DM notes, and player notes
   - `lore`: worldbuilding, NPCs, locations
@@ -91,7 +107,7 @@ A Book can have more than one DM (co-DMs). One user can be a DM in one Book and 
 - Quick stats per Book: number of sessions, date started, members.
 
 ### 5.2 Books and Pages (MVP)
-- Create a Book, invite members (by Discord username or invite link), link it to a Discord server and channel.
+- Create a Book, invite members with an invite link, and optionally connect a Discord channel. DMs choose the role a link grants (Player by default), and can set an expiry and a maximum number of uses, or revoke the link.
 - **Page editor (MVP):** basic rich text (headings, bold/italic, lists, links, quotes, images). Saved by autosave or a Save button. Callouts, embeds, and real-time co-editing come later.
 - **Session Pages are append-only:**
   1. Each member writes their own notes in a private **Note Draft** for the session.
@@ -106,15 +122,18 @@ A Book can have more than one DM (co-DMs). One user can be a DM in one Book and 
 - Image uploads (maps, character art, screenshots).
 - **Visibility per Book:** `private` (members only), `unlisted` (anyone with the link), `public` (shows up on the Quest Board / discovery, stretch).
 
-### 5.3 Discord bot: scheduling summaries (MVP)
-- The bot is added to a server and linked to a Book with `/library link`.
-- In the configured scheduling channel, `/schedule summarize` (or a daily automatic run) reads recent messages, works out:
-  - proposed dates and times
-  - who said yes, no, or maybe
-  - conflicts and the best candidate slot
-- It then posts a short summary embed in the channel.
-- `/schedule confirm <datetime>` creates a **Session** in the Book and posts a reminder schedule (24h and 1h before).
-- Optional: `/schedule poll` posts a native Discord poll with candidate times.
+### 5.3 Scheduling (MVP)
+Scheduling happens in the app. Players can also vote and get reminders by text, through [Linq](https://linqapp.com) (an iMessage, RCS, and SMS API).
+- **Polls:** the DM creates a poll with a few candidate times and an optional deadline. Each member marks yes, maybe, or no for each time. The poll shows the best time and who hasn't voted yet.
+- **Confirming:** the DM picks a time, which creates a **Session**. Members hear about it in the app, by text, or in the Discord channel.
+- **Texts (optional, per player):** a player can turn on "Text me about sessions" and verify their number. They get:
+  - a native iMessage poll for each new scheduling poll (SMS players get a link instead). Votes sync with the app.
+  - a confirmation when the DM picks a time
+  - reminders 24h and 1h before the session
+  - a text when the recap is ready
+  - Replying "next" or "recap" gets an answer. Replying "STOP" turns texts off.
+- **Discord channel (optional, per Book):** the DM pastes a Discord channel webhook URL, and the app posts new polls, confirmations, and reminders there. No bot needed.
+- **Phone numbers are private.** Only the owner can see their number; DMs and other members can't. Texts are always one-to-one, never group texts, so numbers are never shared with the group.
 
 ### 5.4 Session recording and AI recap (MVP)
 
@@ -129,13 +148,13 @@ A Book can have more than one DM (co-DMs). One user can be a DM in one Book and 
 1. DM runs `/session start` while in voice chat. The bot joins and posts a **consent notice** in the text channel.
 2. Each participant must opt in (button: "OK to record me"). The bot only saves audio from users who opted in; everyone else's audio is dropped and never stored.
 3. The bot writes each speaker's audio as timestamped segments, measured from the moment recording started, so tracks stay aligned.
-4. DM runs `/session end`. The bot leaves and uploads the segments to storage.
+4. The session ends when the DM runs `/session end`, **or automatically** when everyone has left the voice channel for 2 minutes. The bot leaves, and processing starts on its own. Nobody has to upload anything.
 
 **Both phases share the same pipeline:**
 1. Transcribe each speaker's track separately with the transcription service.
 2. Shift each line's timestamps by its segment start, label it with the speaker's name (and character name, if set), and merge all lines in time order.
 3. Generate the AI recap from the merged transcript and save it as a **draft**.
-4. The DM gets a Discord direct message and an in-app notification: "Your recap is ready to review."
+4. The DM gets an in-app notification, and a text if they've turned texts on: "Your recap is ready to review."
 5. The DM can edit the recap, add DM-only notes, and **publish** it. It then appears at the top of the session Page.
 
 **Known limits:** people sharing one mic (two people on one computer, or an in-person table) are seen by Discord as one user and are labelled as one speaker.
@@ -153,7 +172,7 @@ A Book can have more than one DM (co-DMs). One user can be a DM in one Book and 
 ### 5.5 Accountability (MVP-lite)
 - Book header shows "Last session: X days ago" and "Next session: [date]".
 - Session streak counter (consecutive weeks or months with a session, depending on the Book's cadence setting).
-- Optional bot nudge in the channel if no session has been scheduled in N days.
+- Optional nudge (text or Discord channel) if no session has been scheduled in N days.
 
 ### 5.6 Quest Board (Stretch)
 - Public board where users post **Quest Pitches**: title, hook, system, tone and content warnings, expected cadence, player count, and an optional cover image.
@@ -167,41 +186,40 @@ A Book can have more than one DM (co-DMs). One user can be a DM in one Book and 
 ## 6. Architecture
 
 ```
-          ┌──────────────┐        ┌──────────────────────┐
-          │  Web App     │  REST  │  API Server          │
-          │  (Savannah)  │◄──────►│  (Jaz)               │
-          └──────────────┘  + WS  │  auth, books, pages  │
-                                  └──────┬───────────────┘
-                                         │
-       ┌─────────────────┐     ┌─────────▼────────┐   ┌──────────────┐
-       │  Discord Bot    │────►│  Postgres        │   │ Object Store │
-       │  (Jaz)          │     └──────────────────┘   │ (audio, imgs)│
-       │  text + voice   │──────────────────────────► └──────────────┘
-       └────────┬────────┘
-                │ enqueue
-       ┌────────▼────────┐     ┌──────────────────────────────┐
-       │  Job Queue      │────►│  Workers: transcribe,        │
-       │  (Redis)        │     │  summarize, schedule-parse   │
-       └─────────────────┘     └──────────────────────────────┘
+ ┌──────────────┐  supabase-js   ┌────────────────────────────────────┐
+ │  Web App     │◄──────────────►│  Supabase                          │
+ │  (Savannah)  │   + Realtime   │  Postgres + RLS, Auth (Discord),   │
+ └──────────────┘                │  Storage, Cron, Queues             │
+                                 │  Edge Functions: Linq webhook,     │
+ ┌────────────────┐   webhook    │  phone verify, send texts,         │
+ │  Linq          │─────────────►│  Discord channel posts             │
+ │  iMessage/SMS  │◄─────────────│                                    │
+ │  1:1 texts     │    send      └─────────────────┬──────────────────┘
+ └────────────────┘                                │ queue + results
+                                 ┌─────────────────▼──────────────────┐
+                                 │  Jaz's home PC (always on)         │
+                                 │  worker: ffmpeg, merge, recap      │
+                                 │  recap                             │
+                                 │  Discord bot (M3.5): voice capture │
+                                 └────────────────────────────────────┘
 ```
 
-### Proposed stack (open for discussion)
-| Layer | Proposal | Notes |
+### Stack
+| Layer | Choice | Notes |
 |---|---|---|
-| Frontend | Next.js (React) + TypeScript | |
-| Editor | TipTap (ProseMirror) | Block editor, stores JSON; supports collaboration later via Yjs |
-| Styling | Tailwind + a component library | "Scrapbook" look: paper textures, washi-tape headers |
-| API | Node + TypeScript (Fastify or NestJS) | Shares types with the frontend and bot |
-| Bot | discord.js + @discordjs/voice | Voice receive gives per-user Opus streams |
-| DB | Postgres (+ Prisma or Drizzle) | |
-| Queue | Redis + BullMQ | |
-| Storage | S3-compatible (S3, R2, MinIO locally) | |
-| Transcription | Whisper (hosted API or self-hosted) | Per-speaker tracks → speaker labels for free |
+| Frontend | Savannah's choice | Talks to Supabase with `supabase-js` and generated types. Needs a rich-text editor that saves JSON. The "scrapbook" look (paper textures, washi-tape headers) is hers to design |
+| Backend | Supabase (free plan to start) | Postgres with row-level security (RLS) for permissions, Postgres functions for actions with side effects |
+| Auth | Supabase Auth, Discord provider | One identity across the app and the bot |
+| Server code | Supabase Edge Functions (Deno) | Linq webhook, phone verification, sending texts, Discord channel posts |
+| Jobs | Supabase Cron + Queues (pgmq) | Reminders, poll texts, and the recording queue. No Redis |
+| Storage | Supabase Storage (S3 later, if cheaper) | Images and Craig uploads. Accessed only through signed URLs from Edge Functions, so switching to S3 is a configuration change |
+| Texts | Linq API (iMessage, RCS, SMS) | Optional per player: native iMessage polls, reminders, recap alerts. Webhooks for votes and replies |
+| Recording worker | Node + ffmpeg on Jaz's always-on home PC | Edge Functions have short time limits, so long audio is processed here. Moves to AWS Lightsail ($5–12/mo) if home uptime becomes a problem |
+| Transcription | Hosted Whisper large-v3-turbo: Groq (~$0.04/audio hour) or Cloudflare Workers AI (~$0.03/audio hour) | No GPU needed. Per-speaker tracks → speaker labels for free |
 | Summarization | An LLM API | Prompt templates stored in the repo and versioned |
-| Auth | Discord OAuth2 | One identity across app and bot |
-| Hosting | Frontend: Vercel/Netlify. API, bot, and workers: Fly.io/Railway/a VPS | The bot needs a long-running process |
+| Bot (M3.5) | discord.js + @discordjs/voice | Needs a long-running process, so it runs next to the worker, not in an Edge Function |
 
-**Monorepo suggestion:** `apps/web`, `apps/api`, `apps/bot`, `apps/worker`, `packages/shared` (types, API client, validation schemas).
+**Free plan limits to watch:** 500 MB database, 1 GB storage, 5 GB transfer, 500k Edge Function calls per month, and the project **pauses after a week without activity**. Fine for the hackathon; upgrade to Pro before real groups depend on it (M4).
 
 ---
 
@@ -210,12 +228,16 @@ A Book can have more than one DM (co-DMs). One user can be a DM in one Book and 
 Full column definitions are in `IMPLEMENTATION_DETAILS.md`.
 
 ```
-User            id, discord_id, username, avatar_url, created_at
+User            id, discord_id, username, avatar_url, texts_enabled, created_at
+UserPhone       user_id, phone_encrypted, phone_hash, verified_at
+                (private table: only server code can read it)
 Book            id, title, description, cover_url, system, status,
-                visibility, cadence, discord_guild_id, discord_channel_id,
-                schedule_channel_id, created_by, created_at
+                visibility, cadence, timezone, discord_webhook_url?,
+                discord_guild_id?, discord_channel_id?, created_by, created_at
 BookMember      book_id, user_id, role (dm|player|viewer),
                 character_name?, recording_consent (bool), joined_at
+Invite          code, book_id, role, created_by, expires_at?, max_uses?,
+                uses, revoked_at?, created_at
 Page            id, book_id, type (session|lore|freeform), title,
                 content_json, order_index, session_id?, tags[],
                 status (draft|published), created_by, updated_at
@@ -224,7 +246,7 @@ Session         id, book_id, scheduled_at, started_at, ended_at,
                 processing|review|done|cancelled|failed)
 NoteDraft       id, session_id, author_id, content_json, updated_at
                 (unique per session + author; only the author can read it)
-Contribution    id, page_id, author_id, content_json,
+Contribution    id, page_id, author_id? (null = Former member), content_json,
                 visibility (all|dm_only), hidden_by_dm (bool),
                 created_at, edited_at?
 RecordingConsent session_id, user_id, consented_at
@@ -238,7 +260,12 @@ DMNote          id, session_id?, page_id?, author_id, content_json,
                 revealed (bool)
 Comment         id, page_id, author_id, body, created_at
 Reaction        page_id, user_id, emoji
-ScheduleSummary id, book_id, message_range, candidates_json, posted_at
+SchedulePoll    id, book_id, created_by, closes_at?, status (open|confirmed|
+                cancelled), confirmed_option_id?, created_at
+PollOption      id, poll_id, starts_at
+PollVote        option_id, user_id, answer (yes|maybe|no), source (app|text)
+PollText        poll_id, user_id, linq_chat_id, linq_poll_message_id
+                (one iMessage poll sent to one player)
 
 -- Stretch
 QuestPitch      id, author_id, title, hook, system, tone, warnings[],
@@ -251,9 +278,9 @@ Follow          user_id, book_id
 
 ---
 
-## 8. API outline (REST, v1)
+## 8. API outline
 
-All routes are under `/api/v1`. Auth is a session cookie from Discord OAuth. Jaz publishes an **OpenAPI spec** so Savannah can generate a typed client and build against a mock server before endpoints are live.
+With Supabase, most reads and simple writes below are direct table queries from `supabase-js`, and row-level security decides what each user can see. Actions with side effects (submitting a draft, confirming a poll, approving a recap, starting processing) are Postgres functions called with `rpc()`. Anything that talks to Linq or Discord is an Edge Function. The list below describes the operations, not literal REST routes.
 
 ```
 Auth
@@ -270,8 +297,10 @@ Books
   GET    /books/:id
   PATCH  /books/:id
   DELETE /books/:id
-  POST   /books/:id/invites        → invite link
+  POST   /books/:id/invites        (DM: role, expiry, max uses → invite link)
+  DELETE /invites/:code            (DM: revoke)
   POST   /invites/:code/accept
+  POST   /books/:id/leave          (refused for the last DM)
   GET    /books/:id/members
   PATCH  /books/:id/members/:userId   (change role)
   DELETE /books/:id/members/:userId
@@ -306,6 +335,20 @@ Session notes (drafts + contributions)
   POST   /sessions/:id/dm-notes
   PATCH  /dm-notes/:id             (edit / reveal)
 
+Scheduling
+  GET    /books/:id/polls
+  POST   /books/:id/polls          (DM: candidate times → texts opted-in players)
+  GET    /polls/:id                (options, votes, who hasn't voted)
+  PUT    /polls/:id/votes          (my yes/maybe/no per option)
+  POST   /polls/:id/confirm        (DM: creates a Session)
+
+Texts (Linq)
+  POST   /me/phone                 → texts a verification code
+  POST   /me/phone/verify
+  DELETE /me/phone
+  PATCH  /me                       (textsEnabled)
+  POST   /webhooks/linq            (poll votes, replies; signature checked)
+
 Uploads
   POST   /uploads/sign             → presigned URL for images
 
@@ -319,26 +362,33 @@ Stretch: Quest Board
   POST   /quests/:id/convert       → creates a Book
 ```
 
-**Real-time:** a WebSocket or SSE channel per Book for "recap ready", new comments, and session status changes.
+**Real-time:** Supabase Realtime on the Book's tables (session status, votes, contributions, recaps). It applies the same row-level security, so each user only hears about rows they can see.
 
 ---
 
-## 9. Discord bot commands
+## 9. Text replies and Discord bot commands
+
+### Texts (MVP, M2)
+Players who turned on texts can reply to DNDScribe's number:
+
+| Text | What it does |
+|---|---|
+| Vote in the iMessage poll | Same as voting in the app |
+| "next" | Replies with the next session's date |
+| "recap" | Links to the latest published recap |
+| "STOP" | Turns texts off |
+
+### Discord bot (M3.5)
+Only needed to record voice chat directly. Character names and recording consent are set in the app.
 
 | Command | Who | What |
 |---|---|---|
-| `/library link` | Server admin / DM | Link this server and channel to a Book |
-| `/schedule summarize` | Anyone | Summarize recent scheduling chatter |
-| `/schedule poll` | DM | Post a poll with candidate times |
-| `/schedule confirm <when>` | DM | Create a Session and set reminders |
-| `/session start` | DM | (Phase 2) Join voice, post consent prompt, start recording |
-| `/session end` | DM | (Phase 2) Stop recording, start processing |
-| `/character <name>` | Anyone | Set your character name for this Book |
-| `/consent on\|off` | Anyone | Set your default recording consent for this Book |
+| `/library link` | Server admin / DM | Link this server to a Book |
+| `/session start [campaign]` | DM | Join voice, post consent prompt, start recording. Records for the server's most recently active campaign unless one is given |
+| `/session end` | DM | Stop recording, start processing |
 | `/session status` | Anyone | Show the processing state |
-| `/recap` | Anyone | Link to the latest published recap |
 
-**Discord requirements:** privileged *Message Content* intent (for reading scheduling chat) and *Guild Voice States*. Once the bot is in 100+ servers, privileged intents need Discord's approval, so plan for that if it grows.
+**Discord requirements:** *Guilds* and *Guild Voice States* intents. The bot no longer reads chat, so it doesn't need the privileged *Message Content* intent.
 
 ---
 
@@ -348,49 +398,57 @@ This matters more than usual because we record voices.
 
 - **Explicit opt-in per session, per person.** No consent = no recording of that user. This is non-negotiable.
 - A visible indicator while recording (bot status and a pinned message).
-- For Craig imports (Phase 1), consent is a per-member setting in the Book (`/consent on` or member settings). Tracks from members without consent are deleted on upload, never transcribed. The group should also agree out loud before Craig starts recording.
+- **Phone numbers:** optional, encrypted at rest, and visible only to their owner, not to DMs or other members. Texts are one-to-one, never group texts, so numbers are never shared. Free-text replies are handled and not stored. Replying STOP turns texts off, and removing the number deletes it.
+- For Craig imports (Phase 1), consent is a per-member setting in the Book (set in member settings). Tracks from members without consent are deleted on upload, never transcribed. The group should also agree out loud before Craig starts recording.
 - Recording laws differ by place, and some require everyone's consent. Opt-in for all participants covers this; we should still have someone look over the wording before launch.
 - Follow Discord's Developer Terms and Developer Policy on recording and on storing user data.
 - Users can delete their own audio and request removal from transcripts.
-- DM notes and unapproved recaps are never returned to players by the API (enforced server-side, not just hidden in the UI).
-- Audio is encrypted at rest and auto-deleted on a schedule.
-- The transcript and recap are sent to third-party AI providers. Say so in the consent prompt and privacy policy.
+- **Deleting an account** keeps the person's contributions in other people's Books, shown as **"Former member"**, and relabels their transcript lines the same way. Their drafts, votes, phone number, audio, and memberships are deleted. The last DM of a Book must hand over the role or delete the campaign first.
+- DM notes and unapproved recaps are never returned to players (enforced by row-level security in the database, not just hidden in the UI).
+- Audio is encrypted at rest and auto-deleted on a schedule. Bot recordings stay on the processing machine and are deleted after transcription.
+- The transcript and recap are sent to third-party AI providers, and texts go through Linq. Say so in the consent prompt, the phone opt-in screen, and the privacy policy.
 
 ---
 
 ## 11. Ownership and split of work
 
 ### Jaz — Backend, bot, and pipeline
-- Repo setup, CI, environments, secrets
-- Postgres schema and migrations
-- Discord OAuth and session auth
-- REST API + OpenAPI spec + mock server
-- Permission model (DM / player / viewer; DM-only data)
-- Discord bot: linking, scheduling commands, consent flow; Phase 2 voice capture
+- Repo setup, CI, Supabase project, secrets
+- Schema and migrations, seed data
+- Supabase Auth with Discord
+- Row-level security policies and Postgres functions (DM / player / viewer; DM-only data), with tests
+- Edge Functions
+- Scheduling polls API, and Discord channel webhook posts
+- Linq texts: phone verification, iMessage polls and vote sync, confirmations, reminders, recap alerts
+- Discord bot (M3.5): linking, consent flow, voice capture, ending the session automatically
 - Craig track import: upload, matching tracks to members, consent check
-- Job queue + workers: per-track transcription, transcript merge, recap, schedule parsing
-- Drafts and contributions APIs, including DM-only filtering on the server
-- Prompt templates for recaps and scheduling summaries
+- Cron + Queues (from M2): reminders, poll texts
+- Recording worker on his machine (M3): per-track transcription, transcript merge, recap
+- Drafts and contributions, including DM-only filtering in RLS
+- Prompt templates for recaps
 - Storage, retention, and deletion jobs
-- Notifications (Discord DMs, WebSocket events)
+- Notifications (texts, Realtime)
 
 ### Savannah — Frontend
+- Choosing the frontend stack (framework, editor, styling)
 - App shell, routing, Discord login flow
 - Design system and the "scrapbook" visual identity
 - Library view (shelf, filters, stats)
 - Book view: cover, table of contents, timeline, members
-- Page editor (TipTap, MVP feature set), autosave, image uploads, comments, reactions
+- Page editor (MVP feature set), autosave, image uploads, comments, reactions
 - Session Page: private draft panel, "Add to session" button, contributions list with edit/delete for your own and a DM-only toggle
 - Recording upload screen: upload Craig files, confirm which track belongs to which member
 - Member settings: character name, recording consent
+- Account settings: optional phone number, texts on/off
+- Book settings: Discord channel webhook
 - Recap review screen for DMs: diff between AI draft and edits, approve / regenerate, DM notes with reveal toggles
-- Session list, schedule view, accountability widgets (streak, last/next session)
+- Scheduling polls: create (DM), vote, live results, confirm (DM); session list; accountability widgets (streak, last/next session)
 - Settings: Book visibility, retention, recap tone
 - Stretch: Quest Board pages
 
 ### Shared
-- `packages/shared` types and validation schemas
-- API contract reviews (any breaking change needs both to agree)
+- Generated database types and `packages/shared`
+- Schema reviews (any breaking change needs both to agree)
 - Weekly demo of whatever is working end to end
 
 ---
@@ -399,12 +457,12 @@ This matters more than usual because we record voices.
 
 | # | Milestone | Backend (Jaz) | Frontend (Savannah) | Done when |
 |---|---|---|---|---|
-| M0 | Foundations | Monorepo, DB, Discord OAuth, OpenAPI skeleton, mock server | App shell, login, design tokens, base components | A user can log in with Discord and see an empty Library |
-| M1 | Books and Pages | Books, members, invites, pages, drafts, contributions, uploads APIs | Library, Book view, MVP editor, session Page with drafts + contributions | A group can create a Book and each person can add notes to a session |
-| M2 | Scheduling bot | Bot linking, `/schedule *`, Sessions API, reminders | Sessions list, next/last session widgets | Bot posts a useful scheduling summary in a real server |
-| M3 | Recaps from Craig tracks | Track import, per-track transcription, merge, recap worker, recap APIs | Upload + track matching screen, recap review screen, notifications | A real Craig recording becomes an approved recap with correct speaker names |
-| M3.5 | Bot recording | Voice capture in our bot, consent buttons, segment upload | Recording status indicator | Same as M3, without Craig |
-| M4 | Polish and beta | Retention jobs, rate limits, error tracking, backups | Empty states, mobile layout, onboarding | One or two real groups use it for a month |
+| M0 | Foundations | Supabase project, Discord login, first tables + RLS, seed data | Pick the stack, app shell, login, design tokens, base components | A user can log in with Discord and see an empty Library |
+| M1 | Books and Pages | Books, members, invites, pages, drafts, contributions, image storage, RLS tests | Library, Book view, MVP editor, session Page with drafts + contributions | A group can create a Book and each person can add notes to a session |
+| M2 | Scheduling | Polls, Cron + Queues, Linq phone verification, iMessage polls + vote webhook, reminders, Discord channel posts (Edge Functions) | Poll create/vote/results/confirm, phone opt-in, sessions list, next/last session widgets | A real group picks a session time, with at least one player voting from iMessage |
+| M3 | Recaps from Craig tracks | Track upload + matching, local worker (transcription, merge, recap), recap review functions | Upload + track matching screen, recap review screen, notifications | A real Craig recording becomes an approved recap with correct speaker names |
+| M3.5 | Bot recording | Discord bot next to the worker, consent buttons, auto-end when the channel empties, automatic processing | Recording status indicator | Same as M3, without Craig or any upload step |
+| M4 | Polish and beta | Supabase Pro (no pausing), storage to S3 if cheaper, rate limits, error tracking, backups | Empty states, mobile layout, onboarding | One or two real groups use it for a month |
 | S1 | Quest Board (stretch) | Quests APIs, votes, moderation | Board, pitch page, convert-to-Book flow | People can pitch, vote, and start a Book from a pitch |
 
 ---
@@ -423,14 +481,17 @@ This matters more than usual because we record voices.
 
 1. **Hosting budget:** who pays for transcription and LLM calls? Do we cap minutes per Book per month?
 2. **Recap tone:** one default, or let each group pick (serious chronicle / bard's tale / roast)?
-3. ~~Player-written recaps~~ — resolved: players add their notes as contributions (see 16).
-4. ~~Real-time co-editing~~ — resolved: not in MVP (see 16).
+3. ~~Player-written recaps~~ — resolved: players add their notes as contributions (see `DECISIONS_LOG.md`).
+4. ~~Real-time co-editing~~ — resolved: not in MVP (see `DECISIONS_LOG.md`).
 5. **Spoilers:** do we need per-Page "hide from players" beyond DM-only contributions?
 9. **Recap from contributions:** should the AI recap also read the players' contributions, or only the transcript?
 10. **Long sessions:** do we split recaps for 4+ hour sessions into "part 1 / part 2"?
 6. **Non-Discord groups:** support in-person groups (upload a phone recording) later?
 7. **Data export:** let users download a Book as PDF / Markdown (a printed scrapbook could be a nice keepsake)?
 8. **Quest Board moderation:** who moderates public content, and what are the community rules?
+11. **SMS players:** players who aren't on iMessage get a link instead of a native poll. Is that good enough?
+12. **Linq cost:** pricing per number and per message, sponsor credits, and who pays after the hackathon.
+13. **Supabase plan:** the free plan pauses after a week without activity and has 1 GB of storage. When do we upgrade?
 
 ---
 
@@ -445,17 +506,4 @@ This matters more than usual because we record voices.
 - **Contribution:** a block of notes appended to a session Page
 - **Note Draft:** a user's private notes before they're appended
 - **Track:** one speaker's audio from a session
-
----
-
-## 16. Decisions log
-
-| Date | Decision | Why |
-|---|---|---|
-| 2026-12-12 | Record one audio track per speaker | Discord provides per-user streams, so lines are labelled correctly and crosstalk isn't a problem. Mixed audio would only give "Speaker 1 / Speaker 2". |
-| 2026-12-12 | Use an external transcription service | Avoid running speech-to-text ourselves |
-| 2026-12-12 | MVP imports Craig recordings; our own bot capture is Phase 2 | Bot voice capture is the riskiest piece; Craig already produces aligned per-speaker tracks |
-| 2026-12-12 | Session Pages are append-only, built from private drafts | Removes edit conflicts without real-time co-editing |
-| 2026-12-12 | Drafts are stored on the server, private to the author | Browser-only storage is lost on clears and device switches. *Default — revisit if the team prefers offline-first.* |
-| 2026-12-12 | Authors can edit and delete their own contributions; DM can hide any | Typos happen; nobody can change someone else's words. *Default — can switch to strict append-only.* |
-| 2026-12-12 | Contributions can be marked DM only | Keeps the DM's secrets off player screens; enforced in the API |
+- **Poll:** a set of candidate session times that members vote on, in the app or from an iMessage poll

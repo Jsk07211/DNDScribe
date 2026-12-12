@@ -6,49 +6,65 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 The repo has no code yet. It holds only `README.md` and the design docs in `docs/`. The layout, commands and stack below are the **planned** design from those docs. Items marked **[proposal]** in `docs/IMPLEMENTATION_DETAILS.md` can still change. If you build something differently, update the docs so they still match the code.
 
-- `docs/PROJECT_SPEC.md`: what and why. Features, roles, milestones (M0–M4, M3.5, stretch S1), open questions, and a **decisions log (§16)**. Add an entry to the log when you make a design decision.
-- `docs/IMPLEMENTATION_DETAILS.md`: how. Prisma schema, permission matrix, recording pipeline, API conventions, frontend routes, and the testing plan.
+- `docs/PROJECT_SPEC.md`: what and why. Features, roles, milestones (M0–M4, M3.5, stretch S1), and open questions.
+- `docs/DECISIONS_LOG.md`: design decisions and why. **Git-ignored** (local only), so it may be missing in a fresh clone. When you make a design decision, add a row there and don't commit the file.
+- `docs/IMPLEMENTATION_DETAILS.md`: how. Schema, RLS permission table, recording pipeline, bot auto-end, scheduling polls and Linq texts, and the testing plan.
 
-Ownership: Jaz owns the backend, bot and workers. Savannah owns the frontend (`apps/web`). Changes to `packages/shared` need a review from both.
+Ownership: Jaz owns the Supabase backend, texts, worker and bot. Savannah owns the frontend and **chooses its stack**. Don't assume a frontend framework; §10 of the implementation doc is only a proposal. Migrations that change tables the frontend reads need a review from both.
 
-## Planned commands (pnpm monorepo)
+## Planned commands
 
 ```bash
-cp .env.example .env
-docker compose up -d     # postgres:5432, redis:6379, minio:9000
 pnpm install
-pnpm db:migrate          # prisma migrate dev
-pnpm db:seed             # demo user, 1 Book, 3 sessions, sample transcript
-pnpm dev                 # web :3000, api :4000, worker (the bot is not included)
-pnpm dev:bot             # Discord bot; needs a test server and a bot token
-pnpm dev:web --mock      # frontend served from packages/shared/fixtures
-pnpm gen:client          # regenerate the typed frontend client from /api/v1/openapi.json
-pnpm test                # Vitest unit + integration
-pnpm test:e2e            # Playwright
+supabase start                # local Postgres, Auth, Storage, Realtime, Studio (Docker)
+supabase db reset             # apply supabase/migrations + seed.sql
+supabase functions serve      # Edge Functions locally
+supabase gen types typescript --local > packages/shared/src/database.types.ts   # after every migration
+supabase test db              # pgTAP tests for RLS and Postgres functions
+ngrok http 54321              # M2+: public URL for the Linq webhook
+pnpm --filter worker dev      # M3: recording worker (runs on Jaz's always-on home PC)
+pnpm --filter bot dev         # M3.5: Discord bot (runs next to the worker)
+pnpm test                     # Vitest unit tests
+pnpm test:e2e                 # Playwright against the local Supabase stack
+supabase db push && supabase functions deploy   # deploy to the hosted project
 ```
 
 ## Architecture
 
-`apps/web` (Next.js App Router, TipTap, TanStack Query), `apps/api` (Fastify + `fastify-type-provider-zod`, REST + WebSocket), `apps/bot` (discord.js v14 + @discordjs/voice), and `apps/worker` (BullMQ jobs) share `packages/shared` (Zod schemas, types, fixtures), `packages/db` (Prisma), and `packages/prompts` (versioned LLM prompts). Postgres, Redis and S3-compatible storage (MinIO locally) back them.
+**Supabase is the backend; there is no API server.** The frontend uses `supabase-js` with generated types against Postgres directly. Side effects are `SECURITY DEFINER` Postgres functions called with `rpc()`. Anything that talks to Linq or Discord is an Edge Function (Deno). Background work runs on Supabase Cron + Queues (pgmq). Don't add Redis, BullMQ, Fastify or an OpenAPI layer.
 
-### Invariants that span packages
+Long-running work that Edge Functions can't handle runs in `apps/worker` (ffmpeg, Whisper, merge, recap) and `apps/bot` (Discord voice). Both run **on Jaz's always-on home PC (no GPU)**, using the service-role key from a local `.env`. The worker only makes outgoing connections (it polls the `recordings` queue).
 
-- **Zod schemas in `packages/shared` are the only source of request and response shapes.** The API validates against them, OpenAPI is generated from them, and the frontend uses the inferred types or the generated client. Fixtures must pass the same schemas.
-- **Permissions are enforced on the server.** One helper, `getMembership(userId, bookId) → { role } | null` (roles: DM / PLAYER / VIEWER), makes every access decision. Before building a response, the server must remove: `DM_ONLY` contributions (except the requester's own), `hiddenByDm` contributions (except for DMs), unapproved recaps, and transcripts for non-DMs. The server computes `canEdit` and `viewerRole`, so the frontend never repeats permission logic. Test each row of the permission matrix in IMPLEMENTATION_DETAILS §5 for each role.
-- **Consent is non-negotiable.** Audio from members without `recordingConsent` is deleted at `/process` and never transcribed. In bot capture (Phase 2), the bot never subscribes to a user's audio until that user clicks the consent button. Raw audio is deleted after `AUDIO_RETENTION_DAYS`.
-- **Session Pages are append-only.** Each user writes a private server-side `NoteDraft` (one per session and author). `draft/submit` copies it into a `Contribution` and clears the draft. Authors can edit or delete only their own contributions, and DMs can hide any of them. Lore and freeform pages use last-write-wins.
-- **Prompts are immutable once published.** Add `packages/prompts/recap/vN.md` as a new file instead of editing an old version. Every `AIRecap` row stores its `promptVersion`.
+### Object storage (IMPLEMENTATION_DETAILS §14)
 
-### Recording pipeline (worker)
+Hosting stays on Supabase; the only planned switch is file storage to S3. All file access goes through the `ObjectStore` interface in `packages/shared` (`OBJECT_STORE=supabase|s3`). The frontend only uses signed URLs from the `sign-upload` / `sign-download` Edge Functions, which do the permission checks. The database stores keys, never URLs. Never call Supabase Storage directly from feature code, and don't rely on Storage RLS policies.
+
+### Invariants
+
+- **Permissions are RLS.** Every `public` table has RLS enabled, and every policy goes through `book_role(book_id)` (DM / PLAYER / VIEWER / null). Players must never receive: `DM_ONLY` contributions (other than their own), `hidden_by_dm` contributions, draft recaps, or transcripts. Each row of the permission table in IMPLEMENTATION_DETAILS §5 gets a pgTAP test per role.
+- **Data clients must never read lives outside RLS-filtered tables.** Phone numbers go in the `private` schema (Edge Functions only). The Discord channel webhook URL goes in `book_secrets` (DM-only). The service-role key never goes to the frontend.
+- **Recording consent is non-negotiable.** `start_processing` drops tracks from members without `recording_consent`. The bot never subscribes to a user's audio until that user clicks the consent button. Raw audio is deleted right after transcription on the free plan.
+- **Membership:** joining is only through `accept_invite()` (invites can't grant DM). A trigger keeps at least one DM per Book (`LAST_DM`); the last DM's only other way out is `delete_book()`. Deleting an account keeps contributions with `author_id` null, shown as "Former member", and cascades personal data.
+- **Session Pages are append-only.** Each user writes a private `note_drafts` row. `submit_draft()` copies it into a `contributions` row and clears it. Authors edit or delete only their own contributions, and only DMs can toggle `hidden_by_dm`.
+- **Prompts are immutable once published.** Add `packages/prompts/<kind>/vN.md` as a new file instead of editing an old version. Every `ai_recaps` row stores its `prompt_version`.
+- **Realtime means refetch.** Realtime applies RLS. On a change, refetch the query; don't patch state from the payload.
+
+### Scheduling and texts (M2)
+
+Scheduling happens in **polls in the app**. Linq (a hackathon sponsor) is an optional per-player text channel. Discord login is the only required identity.
+- The DM calls `create_poll`, players write their own `poll_votes` rows, and the DM calls `confirm_poll`, which creates the `sessions` row. A Cron job sends reminders 24h and 1h before, tracked by `reminder_24h_sent_at` / `reminder_1h_sent_at`. Rescheduling clears those columns; there are no jobs to cancel.
+- Players who opt in get each poll as a **native iMessage poll** (SMS gets a link). The `linq-webhook` Edge Function (deployed with `--no-verify-jwt`) verifies the HMAC signature, dedupes on event ID through `linq_events`, and maps `poll.vote.*` events to `poll_votes` with `source = TEXT`. iMessage polls have no "maybe", so MAYBE is app-only.
+- **Texts are always one-to-one. Never create a Linq group chat**, because it would show every member's number to the group. Outgoing texts go through the `texts` queue, drained every minute by the `send-texts` Edge Function.
+
+### Recording pipeline (worker, M3 / bot, M3.5)
 
 The pipeline records one track per speaker, so speaker labels come for free. Turn diarization off in the transcription provider.
+1. Craig tracks are uploaded to the `recordings` bucket and matched to members by normalised filename. From M3.5, the bot writes per-burst `.ogg` segments **to local disk** under `RECORDINGS_DIR`, each with its own `start_offset_ms`. Both create `audio_tracks` rows.
+2. `start_processing()` puts one message per session on the `recordings` queue. The worker reads it with a visibility timeout and deletes it only when the session reaches `REVIEW`. Every step is idempotent, so a crash or a PC restart just causes a retry.
+3. Transcription goes through the `TranscriptionProvider` adapter (hosted Whisper: `groq` by default, `cloudflare` as an alternative; there is no GPU for local Whisper), which takes a local file path.
+4. Merge: shift each segment by its track's `start_offset_ms`, sort by `start_ms` with `user_id` as the tiebreak, join lines from the same speaker when the gap is under 1.5 s, and drop silence artefacts.
+5. The recap LLM returns JSON validated against `RecapContent` (one retry on failure). It is saved as a `DRAFT` and goes to the DM for review.
 
-1. Phase 1: the DM uploads Craig tracks, each matched to a member by normalised filename. Phase 2: the bot uploads per-burst `.ogg` segments with a `startOffsetMs` each. Both phases create `AudioTrack` rows.
-2. A BullMQ **flow** runs `transcribe-track` × N as children of `merge-transcript`, which is a child of `generate-recap`. A parent runs only after all its children succeed.
-3. Transcription goes through the `TranscriptionProvider` adapter interface, so the provider can be swapped. Long audio is chunked with ffmpeg and overlaps are de-duplicated.
-4. Merge: shift each segment by its track's `startOffsetMs`, sort by `startMs` with `userId` as the tiebreak (deterministic order), join lines from the same speaker when the gap is under 1.5 s, and drop silence artefacts.
-5. The recap LLM returns JSON validated against `RecapContent` (one retry on failure). It is saved as a `DRAFT`, `Session.status` becomes `REVIEW`, and the DM is notified. The DM approves (optionally with `editedJson`) or regenerates.
+**Picking the campaign:** several Books can link to one Discord server. `/session start [campaign]` uses the linked Book with the most recent session unless one is named, and the bot announces which campaign it's recording.
 
-### API conventions
-
-Routes live under `/api/v1`. Auth uses a Discord OAuth session cookie. IDs are cuids, and dates are ISO 8601 UTC. Lists are cursor-paginated (`{ items, nextCursor }`). Errors look like `{ error: { code, message } }`, with codes `UNAUTHENTICATED | FORBIDDEN | NOT_FOUND | VALIDATION | CONFLICT | RATE_LIMITED | INTERNAL`. WebSocket events (`session.status`, `recap.ready`, `contribution.*`) only tell the frontend to invalidate TanStack Query keys. The frontend then refetches instead of patching state from the event payload.
+**Bot auto-end:** on `voiceStateUpdate`, when no humans are left in the recording channel, start an `AUTO_END_GRACE_MS` timer (2 minutes), and cancel it if anyone rejoins. When it fires: finish writing open segments, leave the channel, set `ended_reason = 'channel_empty'`, and call `start_processing()`. Sessions also end on `/session end`, after `MAX_SESSION_HOURS`, or on bot restart for any session still marked `RECORDING`.
