@@ -10,7 +10,17 @@ Only `backend/` has been started: a Supabase project (`backend/supabase/`, from 
 - `docs/DECISIONS_LOG.md`: design decisions and why. **Git-ignored** (local only), so it may be missing in a fresh clone. When you make a design decision, add a row there and don't commit the file.
 - `docs/IMPLEMENTATION_DETAILS.md`: how. Schema, RLS permission table, recording pipeline, bot auto-end, scheduling polls and Linq texts, and the testing plan.
 
+
 Ownership: Jaz owns the Supabase backend, texts, worker and bot. Savannah owns the frontend and **chooses its stack**. Don't assume a frontend framework; §10 of the implementation doc is only a proposal. Migrations that change tables the frontend reads need a review from both.
+
+## Frontend setup (connecting to Supabase)
+
+- **URL and key:** use the API URL and the public (anon/publishable) key from `pnpm supabase status` (run in `backend/`; local API is `http://127.0.0.1:54321`). Never put the secret/service-role key in the frontend.
+- **Login redirect allow-list.** Login has two redirects: Discord → Supabase (`/auth/v1/callback`, already configured in the Discord portal; don't touch it) and Supabase → the frontend. Supabase only redirects to URLs on its allow-list, so whenever the frontend's dev URL is set up or changes, update:
+  - **Local:** in `backend/supabase/config.jsonc` (`auth` section), set `site_url` and `additional_redirect_urls` to the frontend dev server's URL exactly as the browser shows it (`localhost` ≠ `127.0.0.1`, `http` ≠ `https`), e.g. `"site_url": "http://localhost:5173"` and `"additional_redirect_urls": ["http://localhost:5173"]`. The current `127.0.0.1:3000` values are Supabase defaults, not a real frontend. Then from `backend/`: `pnpm supabase stop && pnpm supabase start`.
+  - **Hosted:** Dashboard → Authentication → URL Configuration. Site URL = the deployed frontend URL (the dev URL until one exists); add the dev URL under Redirect URLs if developing against the hosted project.
+- **Starting login:** `supabase.auth.signInWithOAuth({ provider: 'discord', options: { redirectTo: window.location.origin } })`. `redirectTo` must be on the allow-list.
+- **Check:** login → approve on Discord → back on the app's own URL, and `supabase.auth.getSession()` returns a session.
 
 ## Planned commands
 

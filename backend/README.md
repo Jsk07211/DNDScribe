@@ -77,7 +77,8 @@ Do this once the team has a hosted project.
    ```
 
 3. Push the migrations: `pnpm supabase db push`. It asks for the database password if it needs one.
-4. In the dashboard, under **Authentication → Sign In / Providers → Discord**, turn Discord on and paste the same Client ID and Secret. Under **Authentication → URL Configuration**, set the Site URL to the frontend's URL.
+4. In the dashboard, under **Authentication → Sign In / Providers → Discord**, turn Discord on and paste the same Client ID and Secret.
+5. Set the hosted login redirect for the frontend (steps in the root `CLAUDE.md`, "Frontend setup").
 
 ## What's committed
 
