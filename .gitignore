@@ -1,4 +1,5 @@
 docs/DECISIONS_LOG.md
+backend/PERSONAL_TASKS.md
 
 # secrets
 *.env
