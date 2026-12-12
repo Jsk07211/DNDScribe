@@ -22,12 +22,12 @@ These can happen in parallel with M0. None of them block writing migrations.
 
 - [x] **Hosted project: turn on Discord.** Dashboard → Authentication → Sign In / Providers → Discord, same client ID and secret as local.
       *Done when:* `https://<ref>.supabase.co/auth/v1/authorize?provider=discord` reaches the Discord approval screen.
-- [ ] **Link the CLI to the hosted project:** `pnpm supabase login`, then `pnpm supabase link --project-ref <ref>`.
+- [x] **Link the CLI to the hosted project:** `pnpm supabase login`, then `pnpm supabase link --project-ref <ref>`.
       *Done when:* `pnpm supabase migration list` shows the remote column without errors.
-- [ ] **Discord app polish:** name "DNDScribe" and an icon (General Information); **Public Bot** off (Bot); optionally move the app into a Developer Team with Savannah.
-- [ ] **Hand off to Savannah:** she picks her stack and tells you her dev URL; send her the Discord client ID/secret privately; invite her to the Supabase organization; point her at `backend/README.md`.
+- [x] **Discord app polish:** name "DNDScribe" and an icon (General Information); **Public Bot** off (Bot); optionally move the app into a Developer Team with Savannah.
+- [x] **Hand off to Savannah:** she picks her stack and tells you her dev URL; send her the Discord client ID/secret privately; invite her to the Supabase organization; point her at `backend/README.md`.
 - [ ] **Update the login redirect** once her dev URL is known. Steps are in the root `CLAUDE.md` under "Frontend setup", so Savannah's agent picks them up automatically.
-- [ ] **Decide where generated types go.** The docs assume a root pnpm workspace with `packages/shared`, which doesn't exist yet. Either create it now (root `package.json` + `pnpm-workspace.yaml` listing `backend` and `packages/*`), or keep `backend/types/database.types.ts` until the frontend or worker needs it.
+- [x] **Decide where generated types go:** `packages/shared/src/database.types.ts` (the path the docs use). For now it's a plain folder, with no root pnpm workspace until something imports it as a package (worker in M3, or the frontend sooner). **Check in M1:** whether Edge Functions can import from outside `supabase/`; if not, copy shared files into `supabase/functions/_shared/`.
 
 ---
 
@@ -40,44 +40,46 @@ These can happen in parallel with M0. None of them block writing migrations.
   - Trigger on `auth.users` insert copies Discord ID, username, and avatar from `raw_user_meta_data`. A second trigger on update keeps them in sync when the user's Discord profile changes.
   - Enable RLS. For now: a user can read and update their own row.
   - *Done when:* logging in through the local login link creates your `profiles` row (check in Studio).
+  - Status: migration written and tested with simulated users (pgTAP); still needs one real Discord login to confirm the metadata keys.
 
-- [ ] **0.2 `books`, `book_members`, `invites` tables** (§4)
+- [x] **0.2 `books`, `book_members`, `invites` tables** (§4)
   - Enums `book_status`, `visibility`, `member_role`. Tables as in §4, with cascades and `created_by` set to null on user delete.
   - Enable RLS on all three with **no policies yet**, so they're closed by default.
   - *Done when:* `db reset` succeeds and the tables appear in Studio.
 
-- [ ] **0.3 `book_role(book_id)` helper** (§5)
+- [x] **0.3 `book_role(book_id)` helper** (§5)
   - `SECURITY DEFINER`, `STABLE`, returns the caller's `member_role` from `auth.uid()`, or null. Every policy from now on goes through it.
 
-- [ ] **0.4 RLS policies for books, members, profiles** (§5 table)
+- [x] **0.4 RLS policies for books, members, profiles** (§5 table)
   - Books: members read; `UNLISTED`/`PUBLIC` readable by anyone with the ID; only DMs update.
   - Members: members of the same Book read each other; only DMs change roles; a user can update their own `character_name` and `recording_consent`.
   - Profiles: readable by people who share a Book with you.
   - Invites: **no client policies** (managed only through functions).
 
-- [ ] **0.5 `create_book()`** (§5 "Membership rules")
+- [x] **0.5 `create_book()`** (§5 "Membership rules")
   - One transaction: insert the Book and make the caller its DM. Needed because RLS would otherwise hide a new Book from its own creator.
   - *Done when:* calling it as a logged-in user returns the Book, and it shows up in their Library query.
 
-- [ ] **0.6 Invites: `create_invite()`, `revoke_invite()`, `accept_invite()`** (§5 "Membership rules")
+- [x] **0.6 Invites: `create_invite()`, `revoke_invite()`, `accept_invite()`** (§5 "Membership rules")
   - Random URL-safe code; role defaults to `PLAYER` and can never be `DM`.
   - `accept_invite` locks the row, rejects revoked/expired/used-up codes, adds the caller, increments `uses`, and is a no-op for existing members.
 
-- [ ] **0.7 Last-DM rule, `leave_book()`, `delete_book()`** (§5 "Membership rules")
+- [x] **0.7 Last-DM rule, `leave_book()`, `delete_book()`** (§5 "Membership rules")
   - Constraint trigger on `book_members`: reject any delete or role change that leaves a Book with no DM, with error hint `LAST_DM`.
   - `delete_book(book_id, confirm_title)`: DM only, title must match. (Deleting Storage objects comes in M1 with `ObjectStore`.)
 
 - [ ] **0.8 `seed.sql`** (§1)
   - A couple of demo users, one demo Book with members, and a fixed demo invite code you can accept after logging in. Seeded users can't log in through Discord, so the invite is how *your* real account joins the demo Book.
   - *Done when:* `db reset` → log in → accept the demo invite → the Book appears in your Library.
+  - Status: seed written and checked with a simulated user; still needs the real-login check.
 
-- [ ] **0.9 pgTAP tests** (§5, §12)
+- [x] **0.9 pgTAP tests** (§5, §12)
   - `supabase/tests/`: for each table and role, check what can and can't be read or written. Include: non-members see nothing in a private Book; players can't change roles; the last DM can't leave; invites can't grant DM; nobody can read `invites` directly.
   - Consider the community `supabase-test-helpers` (basejump) for creating test users and switching `auth.uid()`.
   - *Done when:* `pnpm supabase test db` passes.
 
-- [ ] **0.10 Generate types** (per the decision in "Before M0")
-  - `pnpm supabase gen types typescript > <types path>`, and commit the file. Re-run after every migration.
+- [x] **0.10 Generate types**
+  - `mkdir -p ../packages/shared/src && pnpm supabase gen types typescript > ../packages/shared/src/database.types.ts`, and commit the file. Re-run after every migration.
 
 - [ ] **0.11 Push to hosted:** `pnpm supabase db push`.
       *Done when:* logging in on the hosted project creates a profile, and Savannah can query her (empty) Library from her app. **M0 is done.**

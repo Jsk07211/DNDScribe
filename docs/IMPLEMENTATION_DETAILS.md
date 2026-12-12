@@ -172,7 +172,7 @@ model Book {
   timezone          String             // IANA zone, for showing poll times
   discordGuildId    String?            // M3.5 bot recording
   discordChannelId  String?
-  createdById       String
+  createdById       String?            // null after the creator deletes their account
   createdAt         DateTime   @default(now())
   members  BookMember[]
   pages    Page[]
@@ -370,6 +370,8 @@ The frontend talks to the database directly, so **every rule below is enforced b
 - Enable RLS on every table in `public`. A table without policies is closed by default, so that's the safe failure.
 - Sensitive data lives where clients can't read it at all: phone numbers in the `private` schema (not exposed through the API), and the Discord channel webhook in `book_secrets` (DM-only policy).
 - Actions with side effects are `SECURITY DEFINER` functions called with `rpc()`. Each checks `book_role()` itself before doing anything.
+- Column grants limit direct updates: `profiles.texts_enabled` only; Book settings except `discord_guild_id`/`discord_channel_id` (set by `link_discord()` in M3.5); on `book_members`, `role` (DM only), `character_name` (self or DM) and `recording_consent` (self only, never on someone's behalf), checked by a guard trigger. Inserts and deletes of Books go through RPCs.
+- **Reading Books:** the `books` table shows members their Books plus `PUBLIC` ones. `UNLISTED` Books are fetched by ID with `rpc('get_book', { p_book_id })`, because a table policy can't stop someone listing every unlisted Book.
 - Only the worker, bot, and Edge Functions use the service-role key, which bypasses RLS. It never goes to the frontend.
 
 | Action | DM | Player | Viewer | Non-member |
@@ -396,8 +398,9 @@ The frontend talks to the database directly, so **every rule below is enforced b
 
 ### Membership rules
 
-- **Invites:** the `invites` table has no client read policy. DMs manage invites through `rpc('create_invite', ...)` / `rpc('revoke_invite', ...)`. `rpc('accept_invite', { code })` locks the row (`for update`), checks it isn't revoked, expired, or used up, adds the caller with the invite's role, and increments `uses`. Accepting while already a member is a no-op. Invites can't grant `DM`; DMs promote members afterwards.
-- **At least one DM:** a constraint trigger on `book_members` rejects any delete or role change that would leave a Book with no DM (error hint `LAST_DM`). The app catches it and offers **Delete campaign** instead. `rpc('delete_book', { book_id, confirm_title })` (DM only) requires the Book's title typed back, deletes its Storage objects through `ObjectStore`, then deletes the Book (everything cascades).
+- **Creating a Book:** `rpc('create_book', { p_title, p_timezone, p_description?, p_system?, p_visibility? })` inserts the Book and makes the caller its DM, and returns the Book.
+- **Invites:** the `invites` table has no client read policy. DMs manage invites through `rpc('create_invite', { p_book_id, p_role?, p_expires_at?, p_max_uses? })` (returns the row; share its 11-character `code`), `rpc('list_invites', { p_book_id })` and `rpc('revoke_invite', { p_code })`. `rpc('accept_invite', { p_code })` returns the Book's ID. It locks the row (`for update`), checks it isn't revoked, expired, or used up, adds the caller with the invite's role, and increments `uses`. Accepting while already a member is a no-op. Invites can't grant `DM`; DMs promote members afterwards.
+- **At least one DM:** a constraint trigger on `book_members` rejects any delete or role change that would leave a Book with no DM (error hint `LAST_DM`). The app catches it and offers **Delete campaign** instead. Members leave with `rpc('leave_book', { p_book_id })`; DMs remove members by deleting their `book_members` row. `rpc('delete_book', { p_book_id, p_confirm_title })` (DM only) requires the Book's title typed back, deletes its Storage objects through `ObjectStore`, then deletes the Book (everything cascades).
 - **Account deletion:** the `delete-account` Edge Function first checks the user isn't the last DM of any Book (if they are, it returns those Books so the app can prompt to hand over or delete). Then it deletes the user's audio files, relabels their transcript lines to `"Former member"` (`userId` null), and deletes the `auth.users` row. Foreign keys do the rest: contributions keep their content with `authorId` null, and personal data cascades away. The frontend shows `authorId = null` as **"Former member"** with a generic avatar.
 
 **Example policy (contributions):**
@@ -637,6 +640,7 @@ The frontend reads the session, its approved recap, the contributions it's allow
 
 - Tables and columns are `snake_case` in SQL; generated types follow them.
 - Dates are `timestamptz`, shown in the Book's `timezone` (or the viewer's).
+- RPC arguments are prefixed `p_` (e.g. `rpc('accept_invite', { p_code })`), so they never clash with column names inside the function.
 - Postgres functions raise errors with a stable code in `hint`, e.g. `raise exception 'Only the DM can approve recaps' using errcode = 'P0001', hint = 'FORBIDDEN'`. Codes: `FORBIDDEN`, `NOT_FOUND`, `VALIDATION`, `CONFLICT`.
 - Lists use keyset pagination (`order by created_at desc, id desc` with `.lt()` on the last row) when they can grow large.
 

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Current state
 
-Only `backend/` has been started: a Supabase project (`backend/supabase/`, from `supabase init`) with Discord login configured and the CLI as a dev dependency. No migrations or app code yet. Everything else below is the **planned** design from `docs/`. Items marked **[proposal]** in `docs/IMPLEMENTATION_DETAILS.md` can still change. If you build something differently, update the docs so they still match the code.
+Only `backend/` has been started: a Supabase project (`backend/supabase/`, from `supabase init`) with Discord login configured and the CLI as a dev dependency. M0 migrations (profiles, Books, members, invites, `book_role()`, RLS, membership RPCs) are in `backend/supabase/migrations/` with pgTAP tests in `backend/supabase/tests/`; generated types are in `packages/shared/src/database.types.ts`. No app code yet. Everything else below is the **planned** design from `docs/`. Items marked **[proposal]** in `docs/IMPLEMENTATION_DETAILS.md` can still change. If you build something differently, update the docs so they still match the code.
 
 - `docs/PROJECT_SPEC.md`: what and why. Features, roles, milestones (M0–M4, M3.5, stretch S1), and open questions.
 - `docs/DECISIONS_LOG.md`: design decisions and why. **Git-ignored** (local only), so it may be missing in a fresh clone. When you make a design decision, add a row there and don't commit the file.
