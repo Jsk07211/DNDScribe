@@ -35,12 +35,11 @@ These can happen in parallel with M0. None of them block writing migrations.
 
 **Goal:** a user can log in with Discord and see an empty Library (or a demo Book). Tasks are in dependency order; each one is a migration (`pnpm supabase migration new <name>`) unless it says otherwise. Run `pnpm supabase db reset` after each to check it applies cleanly.
 
-- [ ] **0.1 `profiles` + sign-up trigger** (§4 `User`, §2 Auth)
+- [x] **0.1 `profiles` + sign-up trigger** (§4 `User`, §2 Auth)
   - Table `public.profiles` (`id` = `auth.users.id`, `discord_id` unique, `username`, `avatar_url`, `texts_enabled`, `created_at`).
   - Trigger on `auth.users` insert copies Discord ID, username, and avatar from `raw_user_meta_data`. A second trigger on update keeps them in sync when the user's Discord profile changes.
   - Enable RLS. For now: a user can read and update their own row.
   - *Done when:* logging in through the local login link creates your `profiles` row (check in Studio).
-  - Status: migration written and tested with simulated users (pgTAP); still needs one real Discord login to confirm the metadata keys.
 
 - [x] **0.2 `books`, `book_members`, `invites` tables** (§4)
   - Enums `book_status`, `visibility`, `member_role`. Tables as in §4, with cascades and `created_by` set to null on user delete.
@@ -68,10 +67,9 @@ These can happen in parallel with M0. None of them block writing migrations.
   - Constraint trigger on `book_members`: reject any delete or role change that leaves a Book with no DM, with error hint `LAST_DM`.
   - `delete_book(book_id, confirm_title)`: DM only, title must match. (Deleting Storage objects comes in M1 with `ObjectStore`.)
 
-- [ ] **0.8 `seed.sql`** (§1)
+- [x] **0.8 `seed.sql`** (§1)
   - A couple of demo users, one demo Book with members, and a fixed demo invite code you can accept after logging in. Seeded users can't log in through Discord, so the invite is how *your* real account joins the demo Book.
   - *Done when:* `db reset` → log in → accept the demo invite → the Book appears in your Library.
-  - Status: seed written and checked with a simulated user; still needs the real-login check.
 
 - [x] **0.9 pgTAP tests** (§5, §12)
   - `supabase/tests/`: for each table and role, check what can and can't be read or written. Include: non-members see nothing in a private Book; players can't change roles; the last DM can't leave; invites can't grant DM; nobody can read `invites` directly.
@@ -83,6 +81,7 @@ These can happen in parallel with M0. None of them block writing migrations.
 
 - [ ] **0.11 Push to hosted:** `pnpm supabase db push`.
       *Done when:* logging in on the hosted project creates a profile, and Savannah can query her (empty) Library from her app. **M0 is done.**
+      Status: migrations pushed and hosted login creates a profile (checked 2026-12-12). Waiting on Savannah's Library query.
 
 ---
 
