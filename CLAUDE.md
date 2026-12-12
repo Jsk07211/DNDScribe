@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Current state
 
-The repo has no code yet. It holds only `README.md` and the design docs in `docs/`. The layout, commands and stack below are the **planned** design from those docs. Items marked **[proposal]** in `docs/IMPLEMENTATION_DETAILS.md` can still change. If you build something differently, update the docs so they still match the code.
+Only `backend/` has been started: a Supabase project (`backend/supabase/`, from `supabase init`) with Discord login configured and the CLI as a dev dependency. No migrations or app code yet. Everything else below is the **planned** design from `docs/`. Items marked **[proposal]** in `docs/IMPLEMENTATION_DETAILS.md` can still change. If you build something differently, update the docs so they still match the code.
 
 - `docs/PROJECT_SPEC.md`: what and why. Features, roles, milestones (M0–M4, M3.5, stretch S1), and open questions.
 - `docs/DECISIONS_LOG.md`: design decisions and why. **Git-ignored** (local only), so it may be missing in a fresh clone. When you make a design decision, add a row there and don't commit the file.
@@ -15,18 +15,19 @@ Ownership: Jaz owns the Supabase backend, texts, worker and bot. Savannah owns t
 ## Planned commands
 
 ```bash
-pnpm install
-supabase start                # local Postgres, Auth, Storage, Realtime, Studio (Docker)
-supabase db reset             # apply supabase/migrations + seed.sql
-supabase functions serve      # Edge Functions locally
-supabase gen types typescript --local > packages/shared/src/database.types.ts   # after every migration
-supabase test db              # pgTAP tests for RLS and Postgres functions
+# Supabase lives in backend/; run these from backend/ (setup: backend/README.md)
+corepack enable && pnpm install   # once: pinned pnpm + Supabase CLI (dev dependency)
+pnpm supabase start           # local Postgres, Auth, Storage, Realtime, Studio (Docker)
+pnpm supabase db reset        # apply backend/supabase/migrations + seed.sql
+pnpm supabase functions serve # Edge Functions locally
+pnpm supabase gen types typescript > ../packages/shared/src/database.types.ts   # after every migration
+pnpm supabase test db         # pgTAP tests for RLS and Postgres functions
 ngrok http 54321              # M2+: public URL for the Linq webhook
 pnpm --filter worker dev      # M3: recording worker (runs on Jaz's always-on home PC)
 pnpm --filter bot dev         # M3.5: Discord bot (runs next to the worker)
 pnpm test                     # Vitest unit tests
 pnpm test:e2e                 # Playwright against the local Supabase stack
-supabase db push && supabase functions deploy   # deploy to the hosted project
+pnpm supabase db push && pnpm supabase functions deploy   # from backend/: deploy to the hosted project
 ```
 
 ## Architecture

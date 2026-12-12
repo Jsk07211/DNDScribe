@@ -1,0 +1,11 @@
+{
+  "name": "dndscribe-backend",
+  "private": true,
+  "packageManager": "pnpm@12.29.0",
+  "scripts": {
+    "supabase": "supabase"
+  },
+  "devDependencies": {
+    "supabase": "^3.6.0"
+  }
+}

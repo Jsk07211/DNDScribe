@@ -17,12 +17,15 @@ Monorepo with pnpm workspaces **[proposal]**:
 
 ```
 /
-├── supabase/                # Supabase CLI project                      (Jaz)
-│   ├── config.toml          # local stack config, Discord auth provider
-│   ├── migrations/          # SQL: tables, RLS policies, Postgres functions, cron jobs
-│   ├── functions/           # Edge Functions (Deno): linq-webhook, phone, send-texts, discord-post
-│   ├── tests/               # pgTAP tests for RLS and functions
-│   └── seed.sql             # demo user, 1 Book, 3 sessions, a poll, sample transcript
+├── backend/                 # Supabase project; setup steps in backend/README.md   (Jaz)
+│   ├── package.json         # Supabase CLI as a pinned dev dependency
+│   └── supabase/
+│       ├── config.jsonc     # local stack config, Discord auth provider
+│       ├── .env.example     # Discord client ID/secret for local auth (copy to .env)
+│       ├── migrations/      # SQL: tables, RLS policies, Postgres functions, cron jobs
+│       ├── functions/       # Edge Functions (Deno): linq-webhook, phone, send-texts, discord-post
+│       ├── tests/           # pgTAP tests for RLS and functions
+│       └── seed.sql         # demo user, 1 Book, 3 sessions, a poll, sample transcript
 ├── apps/
 │   ├── web/                 # Frontend, stack chosen by Savannah         (Savannah)
 │   ├── worker/              # Recording worker, runs on Jaz's home PC    (Jaz)
@@ -36,7 +39,7 @@ Monorepo with pnpm workspaces **[proposal]**:
 ```
 
 **Rules:**
-- The database schema is the contract between frontend and backend. Regenerate types after every migration (`supabase gen types typescript --local > packages/shared/src/database.types.ts`) and commit them.
+- The database schema is the contract between frontend and backend. Regenerate types after every migration (from `backend/`: `pnpm supabase gen types typescript > ../packages/shared/src/database.types.ts`) and commit them.
 - JSON columns (`RecapContent`, `TranscriptLine[]`, editor content) have Zod schemas in `packages/shared`. Writers validate against them.
 - Edge Functions run on Deno and the worker on Node. Keep `packages/shared` free of runtime-specific imports so both can use it.
 - A migration that changes a table the frontend reads needs a review from both Jaz and Savannah.
@@ -51,7 +54,7 @@ Monorepo with pnpm workspaces **[proposal]**:
 | Backend | Supabase (free plan to start) | Postgres 15+, RLS, Auth, Storage, Realtime, Edge Functions, Cron, Queues |
 | Language | TypeScript | Edge Functions (Deno), worker and bot (Node) |
 | Frontend | Savannah's choice | `supabase-js` with generated types. Rich-text content is stored as the editor's JSON |
-| Auth | Supabase Auth, Discord provider (`identify` scope) | `profiles` row created by a trigger on sign-up |
+| Auth | Supabase Auth, Discord provider (`identify email` scopes, Supabase's default) | `profiles` row created by a trigger on sign-up |
 | Permissions | Row-level security policies + `SECURITY DEFINER` Postgres functions | See §5 |
 | Jobs | Supabase Cron (pg_cron) + Queues (pgmq) | Reminders, poll texts, recording queue. No Redis |
 | Object storage | Supabase Storage, private buckets (`images`, `recordings`) | Accessed only through `ObjectStore` and signed URLs, so it can move to S3 by configuration (§14) |
@@ -71,26 +74,29 @@ Monorepo with pnpm workspaces **[proposal]**:
 
 ## 3. Local development
 
-```bash
-pnpm install
-supabase start                  # local Postgres, Auth, Storage, Realtime, Studio (Docker)
-supabase db reset               # apply migrations + seed.sql
-supabase functions serve        # run Edge Functions locally
-supabase gen types typescript --local > packages/shared/src/database.types.ts
-supabase test db                # pgTAP tests (RLS, functions)
-ngrok http 54321                # M2+: public URL so Linq webhooks reach local Edge Functions
-pnpm --filter worker dev        # M3: recording worker
-pnpm --filter bot dev           # M3.5: Discord bot; needs a test server + bot token
+Full first-time setup (Discord app, env files, hosted project) is in `backend/README.md`. Supabase commands run from `backend/`:
 
-supabase db push                # apply migrations to the hosted project
-supabase functions deploy       # deploy Edge Functions
+```bash
+cd backend
+corepack enable && pnpm install       # pinned pnpm + Supabase CLI
+pnpm supabase start                   # local Postgres, Auth, Storage, Realtime, Studio (Docker)
+pnpm supabase db reset                # apply migrations + seed.sql
+pnpm supabase functions serve         # run Edge Functions locally
+pnpm supabase gen types typescript > ../packages/shared/src/database.types.ts
+pnpm supabase test db                 # pgTAP tests (RLS, functions)
+ngrok http 54321                      # M2+: public URL so Linq webhooks reach local Edge Functions
+
+pnpm supabase db push                 # apply migrations to the hosted project
+pnpm supabase functions deploy        # deploy Edge Functions
 ```
+
+The worker (M3) and bot (M3.5) run from the repo root: `pnpm --filter worker dev`, `pnpm --filter bot dev`.
 
 Savannah can build against the local stack from day one: `supabase start` + `seed.sql` gives her real data and real RLS behaviour, so no mock server is needed.
 
 ### Configuration
 
-Discord login is set up in `supabase/config.toml` locally and in the dashboard for the hosted project (`DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`).
+Discord login is set up in `backend/supabase/config.jsonc` locally, reading `SUPABASE_AUTH_EXTERNAL_DISCORD_CLIENT_ID` and `SUPABASE_AUTH_EXTERNAL_DISCORD_SECRET` from `backend/supabase/.env`, and in the dashboard for the hosted project.
 
 ```
 # Frontend (public)
@@ -131,7 +137,7 @@ MAX_SESSION_HOURS=6
 
 ## 4. Database schema
 
-Shown in Prisma notation for readability. Implement it as SQL migrations in `supabase/migrations/`. IDs are UUIDs, and `User.id` is the `auth.users.id` from Supabase Auth.
+Shown in Prisma notation for readability. Implement it as SQL migrations in `backend/supabase/migrations/`. IDs are UUIDs, and `User.id` is the `auth.users.id` from Supabase Auth.
 
 ```prisma
 model User {                              // public.profiles
@@ -405,7 +411,7 @@ create policy contributions_select on contributions for select using (
 );
 ```
 
-Test the whole table with pgTAP (`supabase/tests/`): one test per row per role, run as each role with `set local role authenticated` and a faked `auth.uid()`.
+Test the whole table with pgTAP (`backend/supabase/tests/`): one test per row per role, run as each role with `set local role authenticated` and a faked `auth.uid()`.
 
 ---
 

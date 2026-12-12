@@ -107,8 +107,8 @@ For the MVP, groups record with [Craig](https://craig.chat), a Discord recording
 ## Getting started
 
 ### Prerequisites
-- Node.js 20+ and pnpm
-- Docker and the [Supabase CLI](https://supabase.com/docs/guides/cli)
+- Node.js 20+ (pnpm comes through Corepack)
+- Docker Desktop (the Supabase CLI is installed by `pnpm install` in `backend/`)
 - A Discord application for login ([Discord Developer Portal](https://discord.com/developers/applications)); a bot token is only needed from M3.5
 - A Linq API key and a tunnel such as ngrok (for texts, from M2)
 - An LLM API key and a Groq or Cloudflare Workers AI key for transcription (for recaps, from M3)
@@ -118,13 +118,14 @@ For the MVP, groups record with [Craig](https://craig.chat), a Discord recording
 ```bash
 git clone <repo-url> dndscribe
 cd dndscribe
-pnpm install
-supabase start                # local Postgres, Auth, Storage, Realtime, Studio
-supabase db reset             # apply migrations and load demo data
-supabase functions serve      # Edge Functions (Linq webhook, texts)
-pnpm --filter worker dev      # recording worker, from M3
-pnpm --filter bot dev         # Discord bot, from M3.5 (needs a test server)
+cd backend
+corepack enable && pnpm install
+pnpm supabase start           # local Postgres, Auth, Storage, Realtime, Studio
+pnpm supabase db reset        # apply migrations and load demo data
+pnpm supabase functions serve # Edge Functions (Linq webhook, texts)
 ```
+
+See [`backend/README.md`](./backend/README.md) for the full setup, including Discord login and connecting the hosted project. The recording worker (M3) and Discord bot (M3.5) will run from the repo root with `pnpm --filter worker dev` and `pnpm --filter bot dev`.
 
 The local stack comes with demo data (a user, a Book, sessions, a poll, and a sample transcript), so the frontend can be built against real data from day one.
 
@@ -142,11 +143,12 @@ The bot only needs the *Guilds* and *Guild Voice States* intents. It doesn't rea
 ## Repository layout
 
 ```
-supabase/
-  migrations/  Tables, row-level security policies, Postgres functions, cron jobs
-  functions/   Edge Functions: Linq webhook, phone verification, texts, Discord posts
-  tests/       Database tests (pgTAP)
-  seed.sql     Demo data
+backend/
+  supabase/
+    migrations/  Tables, row-level security policies, Postgres functions, cron jobs
+    functions/   Edge Functions: Linq webhook, phone verification, texts, Discord posts
+    tests/       Database tests (pgTAP)
+    seed.sql     Demo data
 apps/
   web/         Frontend (stack to be decided)
   worker/      Recording worker: transcription, merge, recap
@@ -163,11 +165,20 @@ docs/          Project spec and implementation details
 
 | Command | What it does |
 |---|---|
-| `supabase start` / `supabase stop` | Start or stop the local Supabase stack |
-| `supabase db reset` | Reapply migrations and demo data |
-| `supabase functions serve` | Run Edge Functions locally |
-| `supabase gen types typescript --local` | Regenerate database types |
-| `supabase test db` | Run the database permission tests |
+Supabase commands run from `backend/`:
+
+| Command | What it does |
+|---|---|
+| `pnpm supabase start` / `stop` | Start or stop the local Supabase stack |
+| `pnpm supabase db reset` | Reapply migrations and demo data |
+| `pnpm supabase functions serve` | Run Edge Functions locally |
+| `pnpm supabase gen types typescript` | Regenerate database types |
+| `pnpm supabase test db` | Run the database permission tests |
+
+From the repo root:
+
+| Command | What it does |
+|---|---|
 | `pnpm --filter worker dev` | Run the recording worker |
 | `pnpm --filter bot dev` | Run the Discord bot (M3.5) |
 | `pnpm test` | Unit tests |
