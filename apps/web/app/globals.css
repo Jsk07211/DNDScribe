@@ -1,0 +1,230 @@
+@import "tailwindcss";
+
+/* Tavern palette: browns, reds and earth tones. */
+@theme {
+  --color-parchment: #f4e8d0;
+  --color-parchment-deep: #e7d4b0;
+  --color-vellum: #fbf4e4;
+  --color-ink: #2b1a10;
+  --color-ink-soft: #5b4233;
+  --color-wood: #4a2c1a;
+  --color-wood-dark: #24140c;
+  --color-oxblood: #7a1f1f;
+  --color-ember: #b5462a;
+  --color-clay: #a8693d;
+  --color-gold: #c8963e;
+  --color-moss: #5f6b3a;
+
+  --font-display: "Cinzel Variable", "Cinzel", "Times New Roman", serif;
+  --font-body: "Alegreya Variable", "Alegreya", Georgia, serif;
+}
+
+body {
+  background: var(--color-parchment);
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  font-size: 1.125rem;
+  line-height: 1.6;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  letter-spacing: 0.02em;
+}
+
+/* Paper card used across the app. */
+.paper {
+  background: var(--color-vellum);
+  border: 1px solid color-mix(in srgb, var(--color-wood) 25%, transparent);
+  border-radius: 0.5rem;
+  box-shadow: 0 1px 0 rgb(255 255 255 / 0.6) inset,
+    0 6px 18px rgb(36 20 12 / 0.12);
+}
+
+/* One consistent look for DM-only content, used everywhere. */
+.dm-only {
+  background: color-mix(in srgb, var(--color-oxblood) 9%, var(--color-vellum));
+  border-left: 4px solid var(--color-oxblood);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+
+/* Inside a Book, the whole page sits on the paper texture. */
+.book-paper {
+  background: var(--color-parchment-deep) url("/textures/paper.jpg") center top /
+    cover;
+  border: 1px solid color-mix(in srgb, var(--color-wood) 30%, transparent);
+  border-radius: 0.5rem;
+  box-shadow: 0 10px 30px rgb(36 20 12 / 0.18);
+}
+
+/* Cards on the paper let a little texture show through. */
+.book-paper .paper {
+  background: rgb(251 244 228 / 0.84);
+}
+
+/* ---- Chapter book: an open book you flip through ---- */
+.book-spread {
+  position: relative;
+  aspect-ratio: 1159 / 776;
+  perspective: 2400px;
+  /* Same colour as the page behind, so the blend below has something to mix with. */
+  background: var(--color-parchment);
+}
+
+/* Multiply blends the picture's white surround into the page colour. */
+.book-spread::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url("/textures/open-book.jpg") center / 100% 100% no-repeat;
+  mix-blend-mode: multiply;
+}
+
+.book-page {
+  font-size: 1rem;
+  line-height: 1.5;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--color-wood) 40%, transparent) transparent;
+}
+
+/* The turning leaf. It swings across the spine while the pages change. */
+.leaf {
+  position: absolute;
+  background: linear-gradient(90deg, #e6cfa6, #f3e3c3 45%, #ead5ae);
+  box-shadow: 0 0 24px rgb(36 20 12 / 0.4);
+  pointer-events: none;
+}
+.leaf-next {
+  transform-origin: left center;
+  animation: turn-next 0.5s ease-in-out forwards;
+}
+.leaf-prev {
+  transform-origin: right center;
+  animation: turn-prev 0.5s ease-in-out forwards;
+}
+@keyframes turn-next {
+  to {
+    transform: rotateY(-180deg);
+  }
+}
+@keyframes turn-prev {
+  to {
+    transform: rotateY(180deg);
+  }
+}
+
+/* Phone: one page at a time on plain paper, swiped sideways. */
+.paper-page {
+  background: var(--color-parchment-deep) url("/textures/paper.jpg") center / cover;
+  border: 1px solid color-mix(in srgb, var(--color-wood) 30%, transparent);
+  border-radius: 0.375rem;
+  box-shadow: 0 6px 18px rgb(36 20 12 / 0.18);
+}
+
+/* ---- Homepage hero ---- */
+.hero-art {
+  background: var(--color-wood-dark) url("/home/hero.jpg") center 40% / cover no-repeat;
+  animation: hero-drift 40s ease-in-out infinite alternate;
+}
+
+/* A soft light haze behind the title, and a dark foot so the page ends cleanly. */
+.hero-wash {
+  background:
+    radial-gradient(70% 40% at 50% 26%, rgb(255 236 200 / 0.55) 0%, transparent 72%),
+    linear-gradient(to bottom, transparent 70%, rgb(36 20 12 / 0.55) 100%);
+}
+
+/* Parchment plaque behind the tagline and links. */
+.hero-plaque {
+  background: rgb(251 244 228 / 0.86);
+  border-block: 2px solid color-mix(in srgb, var(--color-oxblood) 70%, transparent);
+  box-shadow: 0 8px 24px rgb(36 20 12 / 0.3);
+  backdrop-filter: blur(6px);
+}
+
+.hero-title {
+  font-size: clamp(3rem, 11vw, 7.5rem);
+  line-height: 1;
+  letter-spacing: 0.04em;
+  text-shadow: 0 1px 0 rgb(255 240 210 / 0.6), 0 0 28px rgb(255 232 190 / 0.7);
+}
+
+.hero-tagline {
+  font-size: clamp(1rem, 2.3vw, 1.4rem);
+  letter-spacing: 0.18em;
+}
+
+.hero-rise {
+  animation: hero-rise 0.9s ease-out both;
+}
+
+@keyframes hero-drift {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.06);
+  }
+}
+
+@keyframes hero-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ---- Homepage features ---- */
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  /* Bands glide in as they scroll into view, where the browser supports it. */
+  @supports (animation-timeline: view()) {
+    .reveal {
+      animation: reveal linear both;
+      animation-timeline: view();
+      animation-range: entry 5% entry 45%;
+    }
+  }
+
+  .demo-pop {
+    animation: demo-pop 0.35s ease-out both;
+  }
+}
+
+@keyframes reveal {
+  from {
+    opacity: 0;
+    transform: translateY(40px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes demo-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
